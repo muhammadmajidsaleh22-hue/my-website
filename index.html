@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>الدردشة العامة</title>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<style>
+:root { --primary:#1E3A8A; --gold:#FFC107; --danger:#dc3545; --green:#25D366; }
+* { box-sizing:border-box; margin:0; padding:0; font-family:'Cairo',sans-serif; -webkit-tap-highlight-color:transparent; }
+body { background:#d1d7db; height:100dvh; overflow:hidden; }
+.hidden { display:none !important; }
+button { cursor:pointer; border:none; outline:none; font-family:'Cairo'; }
+
+/* إخفاء شريط Netlify إذا ظهر */
+a[href*="netlify.com"], 
+iframe[src*="netlify"] { 
+    display: none !important; 
+    visibility: hidden !important; 
+}
+
+#login-screen { height:100dvh; display:flex; flex-direction:column; justify-content:center; align-items:center; background:var(--primary); color:#fff; padding:20px; }
+#login-screen h1 { margin-bottom:6px; font-size:24px; }
+#login-screen p { margin-bottom:20px; opacity:.85; font-size:13px; text-align:center; }
+#login-screen input { width:100%; max-width:300px; padding:12px 16px; border-radius:12px; border:none; font-size:15px; margin-bottom:10px; text-align:center; }
+.login-btn { width:100%; max-width:300px; padding:13px; border-radius:12px; font-size:16px; font-weight:bold; background:#fff; color:var(--primary); margin-top:5px; }
+
+#chat-app { height:100dvh; display:flex; flex-direction:column; max-width:520px; margin:0 auto; background:#EFEAE2; position:relative; padding-bottom:60px; }
+
+.chat-header { background:var(--primary); color:#fff; padding:8px 12px; display:flex; align-items:center; gap:10px; box-shadow:0 2px 6px rgba(0,0,0,.15); z-index:10; flex-shrink:0; }
+.chat-avatar { width:38px; height:38px; border-radius:50%; background:var(--gold); color:var(--primary); display:flex; align-items:center; justify-content:center; font-weight:bold; font-size:17px; flex-shrink:0; }
+.chat-header-info { flex:1; min-width:0; }
+.chat-header-info h2 { font-size:14px; }
+.chat-header-info small { font-size:11px; opacity:.85; display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.logout-btn { background:rgba(255,255,255,.15); color:#fff; width:34px; height:34px; border-radius:50%; font-size:15px; flex-shrink:0; }
+
+.chat-messages { flex:1; overflow-y:auto; padding:10px; padding-bottom: 70px; display:flex; flex-direction:column; gap:6px; background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><circle cx="4" cy="4" r="1" fill="%23d5cfc4"/></svg>'); }
+
+.msg { max-width:82%; padding:6px 10px; border-radius:12px; font-size:13.5px; line-height:1.45; word-wrap:break-word; position:relative; box-shadow:0 1px 2px rgba(0,0,0,.08); animation:pop .15s ease; }
+@keyframes pop { from { transform:scale(.96); opacity:0; } to { transform:scale(1); opacity:1; } }
+.msg.bot { background:#fff; color:#222; align-self:flex-start; border-top-left-radius:3px; }
+.msg.user { background:#DCF8C6; color:#111; align-self:flex-end; border-top-right-radius:3px; }
+.msg.system { background:#FFF3CD; color:#664d03; align-self:center; font-size:11px; text-align:center; padding:5px 12px; border-radius:20px; max-width:90%; }
+.msg .sender { font-size:11px; font-weight:bold; margin-bottom:2px; display:block; }
+.msg-time { font-size:9px; opacity:.6; margin-top:2px; display:block; text-align:left; }
+.msg img { max-width:100%; border-radius:8px; margin-top:4px; cursor:pointer; display:block; }
+.msg audio { max-width:100%; margin-top:4px; width:200px; }
+.msg .del-btn { background:transparent; color:var(--danger); font-size:12px; padding:2px 8px; border-radius:6px; margin-top:4px; border:1px solid var(--danger); font-weight:bold; }
+.msg .ban-btn { background:transparent; color:#6f42c1; font-size:12px; padding:2px 8px; border-radius:6px; margin-top:4px; border:1px solid #6f42c1; font-weight:bold; margin-right:4px; }
+
+.typing-indicator { align-self:flex-start; background:#fff; padding:6px 12px; border-radius:12px; font-size:12px; color:#666; font-style:italic; border-top-left-radius:3px; display:flex; align-items:center; gap:6px; }
+.typing-dots span { display:inline-block; width:5px; height:5px; background:#999; border-radius:50%; margin:0 1px; animation:blink 1.4s infinite; }
+.typing-dots span:nth-child(2){animation-delay:.2s;} .typing-dots span:nth-child(3){animation-delay:.4s;}
+@keyframes blink { 0%,80%,100%{opacity:.3;} 40%{opacity:1;} }
+
+.chat-input-bar { 
+    position: fixed;
+    bottom: 60px; 
+    left: 50%;
+    transform: translateX(-50%);
+    width: 100%;
+    max-width: 520px;
+    display:flex; 
+    padding:6px 8px; 
+    background:#f0f2f5; 
+    gap:5px; 
+    align-items:center; 
+    z-index: 100;
+    padding-bottom:max(6px, env(safe-area-inset-bottom));
+}
+
+.chat-input-bar input[type=text] { flex:1; padding:9px 13px; border-radius:20px; border:1px solid #d5dbe2; font-size:14px; background:#fff; min-width:0; }
+.icon-btn { width:38px; height:38px; border-radius:50%; background:#fff; color:var(--primary); font-size:16px; flex-shrink:0; border:1px solid #d5dbe2; display:flex; align-items:center; justify-content:center; }
+.icon-btn.recording { background:var(--danger); color:#fff; animation:pulse 1s infinite; }
+@keyframes pulse { 0%,100%{box-shadow:0 0 0 0 rgba(220,53,69,.6);} 50%{box-shadow:0 0 0 10px rgba(220,53,69,0);} }
+.send-btn { width:38px; height:38px; border-radius:50%; background:var(--primary); color:#fff; font-size:16px; flex-shrink:0; }
+
+#image-viewer { position:fixed; inset:0; background:rgba(0,0,0,.95); z-index:9999; display:flex; align-items:center; justify-content:center; padding:15px; }
+#image-viewer img { max-width:100%; max-height:100%; object-fit:contain; border-radius:8px; }
+#image-viewer .close-x { position:absolute; top:15px; right:15px; background:#dc3545; color:#fff; width:36px; height:36px; border-radius:50%; font-size:18px; font-weight:bold; z-index:10000; }
+
+#recording-banner { position:fixed; top:15px; left:50%; transform:translateX(-50%); background:var(--danger); color:#fff; padding:8px 18px; border-radius:20px; font-size:13px; font-weight:bold; z-index:9998; box-shadow:0 4px 12px rgba(0,0,0,.3); display:none; }
+#recording-banner.show { display:block; animation:blink2 .8s infinite; }
+@keyframes blink2 { 0%,100%{opacity:1;} 50%{opacity:.5;} }
+
+#upload-overlay { position:fixed; inset:0; background:rgba(0,0,0,.6); z-index:9997; display:flex; align-items:center; justify-content:center; color:#fff; font-size:16px; font-weight:bold; }
+
+#ban-panel { position:fixed; inset:0; background:rgba(0,0,0,.85); z-index:9999; padding:20px; overflow-y:auto; }
+#ban-panel .panel-box { background:#fff; border-radius:14px; max-width:450px; margin:30px auto; padding:20px; }
+#ban-panel h2 { color:var(--danger); margin-bottom:15px; font-size:18px; }
+.ban-row { background:#f9f9f9; padding:10px; border-radius:8px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; border-right:4px solid var(--danger); }
+.ban-row .info { font-size:13px; flex:1; min-width:0; }
+.ban-row .info b { color:var(--primary); }
+.unban-btn { background:#28a745; color:#fff; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:bold; flex-shrink:0; }
+.close-panel { float:left; background:#dc3545; color:#fff; width:30px; height:30px; border-radius:50%; font-weight:bold; }
+</style>
+</head>
+<body>
+
+<div id="login-screen">
+    <h1>💬 الدردشة العامة</h1>
+    <p>سجل اسمك ورقم هاتفك للانضمام</p>
+    <input type="text" id="username-input" placeholder="اسمك..." maxlength="20">
+    <input type="tel" id="phone-input" placeholder="رقم الهاتف..." maxlength="15" inputmode="numeric">
+    <button class="login-btn" onclick="joinChat()">🚀 دخول</button>
+</div>
+
+<div id="chat-app" class="hidden">
+    <div class="chat-header">
+        <div class="chat-avatar" id="my-avatar">؟</div>
+        <div class="chat-header-info">
+            <h2>الدردشة العامة</h2>
+            <small id="my-name"></small>
+        </div>
+        <button class="logout-btn" id="admin-ban-btn" onclick="openBanPanel()" title="المحظورون" style="display:none;">🚫</button>
+        <button class="logout-btn" onclick="logout()" title="خروج">🚪</button>
+    </div>
+    <div class="chat-messages" id="chat-messages"></div>
+    <div class="chat-input-bar">
+        <button class="icon-btn" onclick="document.getElementById('img-file').click()" title="صورة">🖼️</button>
+        <input type="file" id="img-file" accept="image/*" class="hidden" onchange="handleImageUpload(this)">
+        <input type="text" id="chat-input" placeholder="رسالة..." maxlength="500" oninput="notifyTyping()" onkeypress="if(event.key==='Enter') sendMessage()">
+        <button class="icon-btn" id="mic-btn" onclick="toggleRecording()" title="صوت">🎤</button>
+        <button class="send-btn" onclick="sendMessage()">➤</button>
+    </div>
+</div>
+
+<div id="recording-banner">🔴 جاري التسجيل... اضغط 🎤 للإيقاف</div>
+<div id="upload-overlay" class="hidden">⏳ جاري الرفع...</div>
+<div id="image-viewer" class="hidden" onclick="closeViewer()">
+    <button class="close-x" onclick="closeViewer()">X</button>
+    <img id="viewer-img" src="" onclick="event.stopPropagation()">
+</div>
+
+<div id="ban-panel" class="hidden">
+    <div class="panel-box">
+        <button class="close-panel" onclick="closeBanPanel()">X</button>
+        <div style="clear:both;"></div>
+        <h2>🚫 قائمة المحظورين</h2>
+        <div id="banned-list"><p style="color:#666;font-size:13px;">لا يوجد محظورون بعد.</p></div>
+    </div>
+</div>
+
+<script>
+// ==================================================
+// ⚠️ رقم المشرف (تم تعديله) ⚠️
+// ==================================================
+const ADMIN_PHONE = "07700702530"; // ← رقمك هنا
+
+// ==================================================
+const CLOUD_NAME = "gmqzcafe";
+const UPLOAD_PRESET = "matjari_products";
+const MAX_IMG_SIZE = 8 * 1024 * 1024;
+const MAX_AUDIO_MS = 60000;
+const TYPING_TIMEOUT = 2000;
+const MSG_LIMIT = 200;
+
+let db = null;
+let username = '', phone = '', myColor = '#1E3A8A';
+let isAdmin = false;
+let typingTimer = null, lastTypingSent = 0;
+let mediaRecorder = null, audioChunks = [], recordingTimer = null;
+let localSessionId = 'sess_' + Date.now() + '_' + Math.random().toString(36).slice(2,8);
+let bannedPhones = [];
+
+const COLORS = ['#1E3A8A','#dc3545','#28a745','#ff9800','#6f42c1','#007bff','#e83e8c','#17a2b8','#fd7e14'];
+
+// ==================== أدوات ====================
+function nowTime() {
+    const d = new Date();
+    return d.getHours().toString().padStart(2,'0') + ':' + d.getMinutes().toString().padStart(2,'0');
+}
+function escapeHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+function normalizePhone(p) {
+    return String(p).replace(/\D/g, '');
+}
+window.closeViewer = function() { document.getElementById('image-viewer').classList.add('hidden'); };
+function showUploadOverlay(show, txt) {
+    const el = document.getElementById('upload-overlay');
+    if (show) { el.innerText = txt || '⏳ جاري الرفع...'; el.classList.remove('hidden'); }
+    else el.classList.add('hidden');
+}
+
+// ==================== تسجيل الدخول ====================
+window.joinChat = async function() {
+    if (!db) return alert('⚠️ لم يتم الاتصال بقاعدة البيانات بعد. انتظر ثانية وحاول مرة ثانية.');
+
+    const nameInput = document.getElementById('username-input');
+    const phoneInput = document.getElementById('phone-input');
+    const name = nameInput.value.trim();
+    const ph = normalizePhone(phoneInput.value.trim());
+
+    if (!name || name.length < 2) return alert('اكتب اسم صحيح (حرفين على الأقل)');
+    if (!ph || ph.length < 7) return alert('اكتب رقم هاتف صحيح (7 أرقام على الأقل)');
+
+    // فحص الحظر
+    try {
+        const bannedSnap = await db.collection('banned_users').doc(ph).get();
+        if (bannedSnap.exists) {
+            const b = bannedSnap.data();
+            return alert('🚫 أنت محظور من الدردشة.\n\nالسبب: ' + (b.reason || 'غير محدد'));
+        }
+    } catch(e) { console.error('Ban check error:', e); }
+
+    username = name;
+    phone = ph;
+    isAdmin = (ph === normalizePhone(ADMIN_PHONE));
+    myColor = COLORS[Math.floor(Math.random() * COLORS.length)];
+
+    localStorage.setItem('chat_username', username);
+    localStorage.setItem('chat_phone', phone);
+
+    document.getElementById('my-avatar').innerText = username.charAt(0).toUpperCase();
+    document.getElementById('my-avatar').style.background = myColor;
+    document.getElementById('my-name').innerText = username + ' • ' + phone + (isAdmin ? ' 👑' : '');
+    if (isAdmin) document.getElementById('admin-ban-btn').style.display = 'flex';
+
+    document.getElementById('login-screen').classList.add('hidden');
+    document.getElementById('chat-app').classList.remove('hidden');
+
+    try {
+        await db.collection('chat_messages').add({
+            type: 'join',
+            sender: username, phone: phone, color: myColor,
+            text: `دخل ${username} الدردشة 👋`,
+            sessionId: localSessionId,
+            timestamp: Date.now(), time: nowTime()
+        });
+    } catch(e) { console.error(e); }
+
+    setTimeout(() => document.getElementById('chat-input').focus(), 200);
+};
+
+window.logout = async function() {
+    if (!confirm('هل تريد الخروج؟')) return;
+    try {
+        await db.collection('chat_messages').add({
+            type: 'leave',
+            sender: username, color: myColor,
+            text: `خرج ${username} من الدردشة 👋`,
+            sessionId: localSessionId,
+            timestamp: Date.now(), time: nowTime()
+        });
+        await db.collection('chat_typing').doc(localSessionId).delete();
+    } catch(e) {}
+    localStorage.removeItem('chat_username');
+    localStorage.removeItem('chat_phone');
+    username = ''; phone = ''; isAdmin = false;
+    document.getElementById('chat-app').classList.add('hidden');
+    document.getElementById('login-screen').classList.remove('hidden');
+    document.getElementById('username-input').value = '';
+    document.getElementById('phone-input').value = '';
+    document.getElementById('chat-messages').innerHTML = '';
+    document.getElementById('admin-ban-btn').style.display = 'none';
+};
+
+// ==================== مؤشر الكتابة ====================
+window.notifyTyping = function() {
+    if (!db || !username) return;
+    const now = Date.now();
+    if (now - lastTypingSent < TYPING_TIMEOUT) return;
+    lastTypingSent = now;
+    db.collection('chat_typing').doc(localSessionId).set({
+        sender: username, color: myColor, timestamp: now
+    }).catch(()=>{});
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(() => {
+        db.collection('chat_typing').doc(localSessionId).delete().catch(()=>{});
+    }, TYPING_TIMEOUT + 500);
+};
+
+// ==================== إرسال نص ====================
+window.sendMessage = async function() {
+    const input = document.getElementById('chat-input');
+    const text = input.value.trim();
+    if (!text || !username || !db) return;
+    input.value = '';
+    clearTimeout(typingTimer);
+    db.collection('chat_typing').doc(localSessionId).delete().catch(()=>{});
+    try {
+        await db.collection('chat_messages').add({
+            type: 'text',
+            sender: username, color: myColor,
+            text: text, phone: phone,
+            sessionId: localSessionId,
+            timestamp: Date.now(), time: nowTime()
+        });
+    } catch(e) { alert('فشل: ' + e.message); }
+};
+
+// ==================== رفع صورة ====================
+window.handleImageUpload = async function(inputEl) {
+    const file = inputEl.files[0];
+    inputEl.value = '';
+    if (!file) return;
+    if (file.size > MAX_IMG_SIZE) return alert('الحجم كبير جداً (8MB كحد أقصى)');
+    showUploadOverlay(true, '⏳ جاري رفع الصورة...');
+    try {
+        const url = await uploadToCloudinary(file, 'image');
+        if (!url) throw new Error('فشل الرفع');
+        await db.collection('chat_messages').add({
+            type: 'image',
+            sender: username, color: myColor,
+            imageUrl: url, text: '📷 صورة',
+            phone: phone,
+            sessionId: localSessionId,
+            timestamp: Date.now(), time: nowTime()
+        });
+    } catch(e) { alert('فشل: ' + e.message); }
+    finally { showUploadOverlay(false); }
+};
+
+// ==================== تسجيل صوت ====================
+window.toggleRecording = async function() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') { stopRecording(); return; }
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunks = [];
+        mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+        mediaRecorder.onstop = async () => {
+            stream.getTracks().forEach(t => t.stop());
+            const blob = new Blob(audioChunks, { type: 'audio/webm' });
+            if (blob.size < 1000) return;
+            showUploadOverlay(true, '⏳ جاري رفع الصوت...');
+            try {
+                const url = await uploadToCloudinary(blob, 'video');
+                if (!url) throw new Error('فشل الرفع');
+                await db.collection('chat_messages').add({
+                    type: 'audio',
+                    sender: username, color: myColor,
+                    audioUrl: url, text: '🎤 رسالة صوتية',
+                    phone: phone,
+                    sessionId: localSessionId,
+                    timestamp: Date.now(), time: nowTime()
+                });
+            } catch(e) { alert('فشل: ' + e.message); }
+            finally { showUploadOverlay(false); }
+        };
+        mediaRecorder.start();
+        document.getElementById('mic-btn').classList.add('recording');
+        document.getElementById('recording-banner').classList.add('show');
+        recordingTimer = setTimeout(() => { if (mediaRecorder && mediaRecorder.state === 'recording') stopRecording(); }, MAX_AUDIO_MS);
+    } catch(e) { alert('لا يمكن الوصول للميكروفون: ' + e.message); }
+};
+
+function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
+    document.getElementById('mic-btn').classList.remove('recording');
+    document.getElementById('recording-banner').classList.remove('show');
+    clearTimeout(recordingTimer);
+}
+
+async function uploadToCloudinary(file, resourceType) {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('upload_preset', UPLOAD_PRESET);
+    const endpoint = resourceType === 'video'
+        ? `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/video/upload`
+        : `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`;
+    const r = await fetch(endpoint, { method: 'POST', body: fd });
+    const d = await r.json();
+    return d.secure_url || null;
+}
+
+// ==================== عرض الرسائل ====================
+function buildMsgEl(m, docId) {
+    const el = document.createElement('div');
+    const isMe = m.sender === username && m.sessionId === localSessionId;
+
+    if (m.type === 'join' || m.type === 'leave') {
+        el.className = 'msg system';
+        el.innerText = m.text;
+        return el;
+    }
+
+    el.className = 'msg ' + (isMe ? 'user' : 'bot');
+    let inner = '';
+    if (!isMe) inner += `<span class="sender" style="color:${m.color||'#1E3A8A'};">${escapeHtml(m.sender)}</span>`;
+    if (m.type === 'image' && m.imageUrl) {
+        inner += `<img src="${m.imageUrl}" onclick="openViewer('${m.imageUrl}')" loading="lazy">`;
+    } else if (m.type === 'audio' && m.audioUrl) {
+        inner += `<div>🎤 رسالة صوتية</div><audio controls preload="none" src="${m.audioUrl}"></audio>`;
+    } else {
+        inner += `<div>${escapeHtml(m.text || '')}</div>`;
+    }
+    inner += `<span class="msg-time">${m.time || ''}</span>`;
+
+    // أزرار المشرف
+    if (isAdmin && docId) {
+        inner += `<div style="margin-top:4px; display:flex; gap:4px; flex-wrap:wrap;">`;
+        inner += `<button class="del-btn" onclick="deleteMsg('${docId}')">🗑️ حذف</button>`;
+        if (m.phone && m.phone !== phone && !isMe) {
+            const banned = bannedPhones.includes(m.phone);
+            if (!banned) inner += `<button class="ban-btn" onclick="banUser('${m.phone}', '${escapeHtml(m.sender)}')">🚫 حظر</button>`;
+        }
+        inner += `</div>`;
+    }
+    el.innerHTML = inner;
+    return el;
+}
+
+window.openViewer = function(url) {
+    document.getElementById('viewer-img').src = url;
+    document.getElementById('image-viewer').classList.remove('hidden');
+};
+
+// ==================== حذف رسالة (للمشرف) ====================
+window.deleteMsg = async function(docId) {
+    if (!isAdmin) return alert('غير مسموح');
+    if (!confirm('حذف هذه الرسالة؟')) return;
+    try { await db.collection('chat_messages').doc(docId).delete(); }
+    catch(e) { alert('فشل الحذف: ' + e.message); }
+};
+
+// ==================== حظر مستخدم (للمشرف) ====================
+window.banUser = async function(userPhone, userName) {
+    if (!isAdmin) return alert('غير مسموح');
+    const reason = prompt(`حظر ${userName}\n📱 ${userPhone}\n\nاكتب سبب الحظر:`);
+    if (reason === null) return;
+    try {
+        await db.collection('banned_users').doc(userPhone).set({
+            name: userName, phone: userPhone,
+            reason: reason || 'بدون سبب',
+            bannedBy: username,
+            bannedAt: Date.now(),
+            bannedTime: new Date().toLocaleString('ar-IQ')
+        });
+        alert('✅ تم حظر ' + userName);
+    } catch(e) { alert('فشل: ' + e.message); }
+};
+
+// ==================== لوحة المحظورين ====================
+window.openBanPanel = function() {
+    if (!isAdmin) return;
+    document.getElementById('ban-panel').classList.remove('hidden');
+    renderBanList();
+};
+window.closeBanPanel = function() { document.getElementById('ban-panel').classList.add('hidden'); };
+
+function renderBanList() {
+    const list = document.getElementById('banned-list');
+    list.innerHTML = '<p style="color:#666;font-size:13px;">جاري التحميل...</p>';
+    db.collection('banned_users').get().then(snap => {
+        list.innerHTML = '';
+        if (snap.empty) {
+            list.innerHTML = '<p style="color:#666;font-size:13px;">لا يوجد محظورون بعد.</p>';
+            return;
+        }
+        snap.forEach(doc => {
+            const d = doc.data();
+            list.innerHTML += `
+                <div class="ban-row">
+                    <div class="info">
+                        <b>${escapeHtml(d.name||'؟')}</b><br>
+                        <small>📱 ${d.phone}</small><br>
+                        <small style="color:#666;">${escapeHtml(d.reason||'')}</small>
+                    </div>
+                    <button class="unban-btn" onclick="unbanUser('${d.phone}')">رفع الحظر</button>
+                </div>`;
+        });
+    }).catch(e => {
+        list.innerHTML = '<p style="color:var(--danger);">خطأ: ' + e.message + '</p>';
+    });
+}
+
+window.unbanUser = async function(ph) {
+    if (!isAdmin) return;
+    if (!confirm('رفع الحظر عن هذا الرقم؟')) return;
+    try {
+        await db.collection('banned_users').doc(ph).delete();
+        alert('✅ تم رفع الحظر');
+        renderBanList();
+    } catch(e) { alert('فشل: ' + e.message); }
+};
+
+// ==================== Firebase Init ====================
+window.onload = function() {
+    try {
+        firebase.initializeApp({
+            apiKey: "AIzaSyAuuQNh1BLVrPoHNBfRxA18eTGZErs_vP8",
+            authDomain: "mygroupchat-7aca6.firebaseapp.com",
+            databaseURL: "https://mygroupchat-7aca6-default-rtdb.asia-southeast1.firebasedatabase.app",
+            projectId: "mygroupchat-7aca6",
+            storageBucket: "mygroupchat-7aca6.firebasestorage.app",
+            messagingSenderId: "614320648972",
+            appId: "1:614320648972:web:3ed45b49ca841529148f29"
+        });
+        db = firebase.firestore();
+
+        const su = localStorage.getItem('chat_username');
+        const sp = localStorage.getItem('chat_phone');
+        if (su) document.getElementById('username-input').value = su;
+        if (sp) document.getElementById('phone-input').value = sp;
+
+        // مستمع الرسائل
+        db.collection('chat_messages')
+          .orderBy('timestamp', 'asc')
+          .limitToLast(MSG_LIMIT)
+          .onSnapshot(snap => {
+              const box = document.getElementById('chat-messages');
+              box.innerHTML = '';
+              if (snap.empty) {
+                  const el = document.createElement('div');
+                  el.className = 'msg system';
+                  el.innerText = 'لا توجد رسائل بعد. كن أول من يكتب! 💬';
+                  box.appendChild(el);
+                  return;
+              }
+              snap.forEach(doc => box.appendChild(buildMsgEl(doc.data(), doc.id)));
+              box.scrollTop = box.scrollHeight;
+          }, err => {
+              console.error(err);
+              const box = document.getElementById('chat-messages');
+              const el = document.createElement('div');
+              el.className = 'msg system';
+              el.innerText = '⚠️ تعذر الاتصال: ' + err.message;
+              box.appendChild(el);
+          });
+
+        // مستمع الكتابة
+        db.collection('chat_typing').onSnapshot(snap => {
+            const box = document.getElementById('chat-messages');
+            const existing = document.getElementById('typing-box');
+            if (existing) existing.remove();
+            const now = Date.now();
+            const active = [];
+            snap.forEach(d => {
+                const data = d.data();
+                if (d.id !== localSessionId && data.timestamp && (now - data.timestamp) < 3000) {
+                    active.push(data.sender);
+                }
+            });
+            if (active.length > 0 && username) {
+                const el = document.createElement('div');
+                el.id = 'typing-box';
+                el.className = 'typing-indicator';
+                const names = active.length === 1 ? active[0] : active.length + ' أشخاص';
+                el.innerHTML = `${names} يكتب <span class="typing-dots"><span></span><span></span><span></span></span>`;
+                box.appendChild(el);
+                box.scrollTop = box.scrollHeight;
+            }
+        });
+
+        // مستمع المحظورين
+        db.collection('banned_users').onSnapshot(snap => {
+            bannedPhones = [];
+            snap.forEach(d => bannedPhones.push(d.id));
+            if (isAdmin && !document.getElementById('ban-panel').classList.contains('hidden')) {
+                renderBanList();
+            }
+        });
+
+    } catch(e) {
+        console.error(e);
+        alert('⚠️ فشل تهيئة Firebase: ' + e.message);
+    }
+};
+</script>
+</body>
+</html>
